@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 
-type Message = { role: "user" | "assistant"; content: string };
+type ToolRun = { name: string; args: string; result: string };
+type Message = { role: "user" | "assistant"; content: string; tools?: ToolRun[] };
 
 export default function Home() {
   // All chat history lives in browser memory only. Refresh the page = it's gone.
@@ -12,15 +13,23 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  // Update the last (assistant) message in place.
+  function updateLast(fn: (m: Message) => Message) {
+    setMessages((prev) => {
+      const copy = [...prev];
+      copy[copy.length - 1] = fn(copy[copy.length - 1]);
+      return copy;
+    });
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }
+
   async function send(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
     if (!text || loading) return;
 
-    // The history we send includes the new user message.
     const history: Message[] = [...messages, { role: "user", content: text }];
-    // Add an empty assistant bubble that we'll fill in as tokens arrive.
-    setMessages([...history, { role: "assistant", content: "" }]);
+    setMessages([...history, { role: "assistant", content: "", tools: [] }]);
     setInput("");
     setError(null);
     setLoading(true);
@@ -29,31 +38,45 @@ export default function Home() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history }),
+        // Only role + content go to the server; tool traces are UI-only.
+        body: JSON.stringify({
+          messages: history.map(({ role, content }) => ({ role, content })),
+        }),
       });
       if (!res.ok || !res.body) throw new Error(`Request failed (${res.status})`);
 
-      // Read the response body piece by piece (streaming).
+      // The server sends one JSON event per line. A network chunk may end
+      // mid-line, so buffer and only parse complete lines.
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      let buffer = "";
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        const piece = decoder.decode(value, { stream: true });
-        setMessages((prev) => {
-          const copy = [...prev];
-          const last = copy[copy.length - 1];
-          copy[copy.length - 1] = { ...last, content: last.content + piece };
-          return copy;
-        });
-        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const event = JSON.parse(line);
+          if (event.type === "tool") {
+            updateLast((m) => ({
+              ...m,
+              tools: [...(m.tools ?? []), { name: event.name, args: event.args, result: event.result }],
+            }));
+          } else if (event.type === "text") {
+            updateLast((m) => ({ ...m, content: event.text }));
+          } else if (event.type === "error") {
+            throw new Error(event.message);
+          }
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
-      // Drop the empty assistant bubble if nothing arrived.
-      setMessages((prev) =>
-        prev[prev.length - 1]?.content === "" ? prev.slice(0, -1) : prev,
-      );
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        return last?.content === "" && !last.tools?.length ? prev.slice(0, -1) : prev;
+      });
     } finally {
       setLoading(false);
     }
@@ -61,22 +84,36 @@ export default function Home() {
 
   return (
     <div className="mx-auto flex h-screen w-full max-w-2xl flex-col p-4">
-      <h1 className="mb-4 text-xl font-semibold">Augmented LLM — Stage 1</h1>
+      <h1 className="mb-4 text-xl font-semibold">Augmented LLM — Stage 2: Tools</h1>
 
       <div className="flex-1 space-y-3 overflow-y-auto rounded border border-zinc-300 p-3 dark:border-zinc-700">
         {messages.length === 0 && (
-          <p className="text-zinc-500">Say something to get started.</p>
+          <p className="text-zinc-500">
+            Try: &quot;What&apos;s 17.5% of 2480?&quot; or &quot;Weather in Mumbai and the time in Tokyo?&quot;
+          </p>
         )}
         {messages.map((m, i) => (
-          <div
-            key={i}
-            className={
-              m.role === "user"
-                ? "ml-auto w-fit max-w-[85%] rounded-lg bg-blue-600 px-3 py-2 text-white"
-                : "w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-zinc-200 px-3 py-2 text-black dark:bg-zinc-800 dark:text-white"
-            }
-          >
-            {m.content || "…"}
+          <div key={i} className={m.role === "user" ? "flex justify-end" : "flex flex-col items-start gap-1"}>
+            {m.tools?.map((t, j) => (
+              <details
+                key={j}
+                className="max-w-[85%] rounded border border-amber-400/50 bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100"
+              >
+                <summary className="cursor-pointer">🔧 {t.name}({t.args})</summary>
+                <pre className="mt-1 whitespace-pre-wrap">{t.result}</pre>
+              </details>
+            ))}
+            {(m.role === "user" || m.content || (loading && i === messages.length - 1)) && (
+              <div
+                className={
+                  m.role === "user"
+                    ? "w-fit max-w-[85%] rounded-lg bg-blue-600 px-3 py-2 text-white"
+                    : "w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-zinc-200 px-3 py-2 text-black dark:bg-zinc-800 dark:text-white"
+                }
+              >
+                {m.content || "…"}
+              </div>
+            )}
           </div>
         ))}
         <div ref={bottomRef} />
