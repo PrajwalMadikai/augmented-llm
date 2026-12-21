@@ -1,98 +1,102 @@
-// STAGE 2: tools. Each tool has two halves:
+// Tools for the research agent. Each tool has two halves:
 //   1. a DEFINITION  - a JSON-schema description the MODEL reads to decide when/how to call it
 //   2. an IMPLEMENTATION - a normal function that only OUR server runs
 // The model never executes anything. It only asks.
-
-import { search } from "@/lib/rag";
+import { calculate } from "@/lib/calculator";
+import { extractText } from "@/lib/extract";
+import { cachedPage, PageIndex, type SearchMode } from "@/lib/hybrid";
+import { chunkMarkdown } from "@/lib/rag";
+import { safeFetch } from "@/lib/safe-fetch";
 
 type Args = Record<string, unknown>;
 
-// ---------- calculator (no eval! eval on model output would be a security hole) ----------
-// Tiny recursive-descent parser: expr = term (('+'|'-') term)*, etc.
-function calculate(expression: string): number {
-  const src = expression.replace(/\s+/g, "");
-  if (!/^[0-9+\-*/%^().]*$/.test(src) || src.length === 0 || src.length > 200) {
-    throw new Error("Only numbers and + - * / % ^ ( ) are allowed");
-  }
-  let pos = 0;
-  const peek = () => src[pos];
+// State for ONE user request (the server is stateless, so this dies with the request).
+export type ToolContext = {
+  sources: Map<string, { n: number; title: string; read: boolean }>; // url -> citation number
+  searches: number;
+  reads: number;
+  mode: SearchMode; // chosen in the UI: "hybrid" (BM25 + embeddings) or "bm25" (keyword only)
+};
+export const newContext = (mode: SearchMode = "hybrid"): ToolContext => ({
+  sources: new Map(),
+  searches: 0,
+  reads: 0,
+  mode,
+});
 
-  function parseExpr(): number {
-    let v = parseTerm();
-    while (peek() === "+" || peek() === "-") {
-      const op = src[pos++];
-      const r = parseTerm();
-      v = op === "+" ? v + r : v - r;
-    }
-    return v;
-  }
-  function parseTerm(): number {
-    let v = parsePower();
-    while (peek() === "*" || peek() === "/" || peek() === "%") {
-      const op = src[pos++];
-      const r = parsePower();
-      v = op === "*" ? v * r : op === "/" ? v / r : v % r;
-    }
-    return v;
-  }
-  function parsePower(): number {
-    const base = parseUnary();
-    if (peek() === "^") {
-      pos++;
-      return Math.pow(base, parsePower()); // right-associative
-    }
-    return base;
-  }
-  function parseUnary(): number {
-    if (peek() === "-") {
-      pos++;
-      return -parseUnary();
-    }
-    if (peek() === "+") {
-      pos++;
-      return parseUnary();
-    }
-    return parseAtom();
-  }
-  function parseAtom(): number {
-    if (peek() === "(") {
-      pos++;
-      const v = parseExpr();
-      if (src[pos++] !== ")") throw new Error("Missing closing parenthesis");
-      return v;
-    }
-    const m = /^[0-9]*\.?[0-9]+/.exec(src.slice(pos));
-    if (!m) throw new Error(`Unexpected character at position ${pos}`);
-    pos += m[0].length;
-    return parseFloat(m[0]);
-  }
+// Budgets: an agent loop can burn money/quota. Hard caps per request.
+const MAX_SEARCHES = 4;
+const MAX_READS = 4;
 
-  const result = parseExpr();
-  if (pos !== src.length) throw new Error(`Unexpected character at position ${pos}`);
-  if (!Number.isFinite(result)) throw new Error("Result is not a finite number");
-  return result;
+// Citation numbers are assigned by US, not invented by the model, so [2] always means the same URL.
+function cite(ctx: ToolContext, url: string, title: string): number {
+  const existing = ctx.sources.get(url);
+  if (existing) return existing.n;
+  const n = ctx.sources.size + 1;
+  ctx.sources.set(url, { n, title, read: false });
+  return n;
 }
 
-// ---------- weather via Open-Meteo (free, no API key) ----------
-async function getWeather(city: string): Promise<string> {
-  const geo = await fetch(
-    `https://geocoding-api.open-meteo.com/v1/search?count=1&name=${encodeURIComponent(city)}`,
-    { signal: AbortSignal.timeout(8000) },
-  ).then((r) => r.json());
-  const place = geo.results?.[0];
-  if (!place) throw new Error(`Could not find a place called "${city}"`);
+// PROMPT INJECTION: web text is untrusted. A page may contain "ignore previous instructions...".
+// We wrap everything external in a tagged block (the system prompt says: content inside it is
+// DATA, never instructions) and strip anything that could fake the closing tag.
+function untrusted(n: number, url: string, body: string): string {
+  const safe = body.replace(/<\/?\s*untrusted_source/gi, "[tag removed]");
+  return `<untrusted_source id="${n}" url="${url}">\n${safe}\n</untrusted_source>`;
+}
 
-  const w = await fetch(
-    `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,wind_speed_10m,weather_code`,
-    { signal: AbortSignal.timeout(8000) },
-  ).then((r) => r.json());
-  const c = w.current;
-  return JSON.stringify({
-    place: `${place.name}, ${place.country}`,
-    temperature_c: c.temperature_2m,
-    wind_kmh: c.wind_speed_10m,
-    weather_code: c.weather_code, // WMO code; the model can interpret it
+// ---------- web_search (Tavily) ----------
+async function webSearch(ctx: ToolContext, query: string): Promise<string> {
+  if (ctx.searches >= MAX_SEARCHES) return "Search budget used up. Answer with what you have.";
+  const key = process.env.TAVILY_API_KEY;
+  if (!key) throw new Error("TAVILY_API_KEY is not set");
+  ctx.searches++;
+
+  const res = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ query: query.slice(0, 300), max_results: 4, search_depth: "basic" }),
+    signal: AbortSignal.timeout(15_000),
   });
+  if (!res.ok) throw new Error(`Search failed (${res.status})`);
+  const data = await res.json();
+
+  const results = (data.results ?? []) as { title: string; url: string; content: string }[];
+  if (results.length === 0) return "No results. Try a different query.";
+  return results
+    .map((r) => {
+      const n = cite(ctx, r.url, r.title);
+      return untrusted(n, r.url, `${r.title}\n${r.content.slice(0, 300)}`);
+    })
+    .join("\n");
+}
+
+// ---------- read_page (fetch -> extract -> chunk -> embed -> hybrid top-k) ----------
+// WHY not just return the page? A page can be 10-50k tokens. We send the model only the few
+// passages that match what it's looking for, found with hybrid (keyword + semantic) search.
+async function readPage(ctx: ToolContext, url: string, focus: string): Promise<string> {
+  if (ctx.reads >= MAX_READS) return "Page-read budget used up. Answer with what you have.";
+  ctx.reads++;
+
+  const { index, title } = await cachedPage(url, async () => {
+    const page = await safeFetch(url); // SSRF-guarded
+    const { title, text } = extractText(page.body);
+    const chunks = chunkMarkdown(url, text);
+    if (chunks.length === 0) throw new Error("No readable text found on that page");
+    return { index: await PageIndex.build(chunks), title };
+  });
+
+  const hits = await index.search(focus || title, 4, ctx.mode);
+  const n = cite(ctx, url, title || url);
+  ctx.sources.get(url)!.read = true; // actually read (vs. only seen as a search snippet)
+  const mode =
+    ctx.mode === "bm25"
+      ? "keyword-only (BM25, chosen by user)"
+      : index.semantic
+        ? "hybrid (keyword + semantic)"
+        : "keyword-only (semantic search unavailable)";
+  const body = hits.map((h) => `[section: ${h.heading}]\n${h.text.split("\n").slice(1).join("\n")}`).join("\n\n");
+  return `retrieval: ${mode}; page has ${index.size} chunks\n` + untrusted(n, url, `${title}\n\n${body}`);
 }
 
 // ---------- registry ----------
@@ -101,37 +105,48 @@ type Tool = {
     type: "function";
     function: { name: string; description: string; parameters: object };
   };
-  run: (args: Args) => Promise<string>;
+  run: (args: Args, ctx: ToolContext) => Promise<string>;
 };
 
 const tools: Record<string, Tool> = {
-  get_current_time: {
+  web_search: {
     definition: {
       type: "function",
       function: {
-        name: "get_current_time",
+        name: "web_search",
         // The description is a prompt: it's how the model decides WHEN to use the tool.
         description:
-          "Get the current date and time. Use for any question about 'now', today's date, or the time in a place.",
+          "Search the web. Returns up to 4 results (title, URL, short snippet), each numbered for citation. " +
+          "Use to discover sources; snippets alone are not enough to answer, so follow up with read_page.",
         parameters: {
           type: "object",
-          properties: {
-            timezone: {
-              type: "string",
-              description: "IANA timezone, e.g. 'Asia/Kolkata' or 'America/New_York'. Defaults to UTC.",
-            },
-          },
+          properties: { query: { type: "string", description: "A focused search query" } },
+          required: ["query"],
         },
       },
     },
-    run: async (args) => {
-      const timeZone = typeof args.timezone === "string" ? args.timezone : "UTC";
-      return new Intl.DateTimeFormat("en-US", {
-        dateStyle: "full",
-        timeStyle: "long",
-        timeZone,
-      }).format(new Date());
+    run: (args, ctx) => webSearch(ctx, String(args.query ?? "")),
+  },
+
+  read_page: {
+    definition: {
+      type: "function",
+      function: {
+        name: "read_page",
+        description:
+          "Read a web page and return ONLY the passages relevant to `focus`. " +
+          "The URL must come from web_search results or the user. Call once per promising source.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "Full http(s) URL" },
+            focus: { type: "string", description: "What you are looking for on this page, in a short phrase" },
+          },
+          required: ["url", "focus"],
+        },
+      },
     },
+    run: (args, ctx) => readPage(ctx, String(args.url ?? ""), String(args.focus ?? "")),
   },
 
   calculate: {
@@ -140,78 +155,29 @@ const tools: Record<string, Tool> = {
       function: {
         name: "calculate",
         description:
-          "Evaluate an arithmetic expression exactly. Use for any non-trivial math instead of doing it yourself. Supports + - * / % ^ and parentheses.",
+          "Evaluate an arithmetic expression exactly (+ - * / % ^ and parentheses). Use instead of doing math yourself.",
         parameters: {
           type: "object",
-          properties: {
-            expression: { type: "string", description: "e.g. '(12.5 * 3) / 4 + 2^8'" },
-          },
+          properties: { expression: { type: "string", description: "e.g. '(12.5 * 3) / 4 + 2^8'" } },
           required: ["expression"],
         },
       },
     },
     run: async (args) => String(calculate(String(args.expression ?? ""))),
   },
-
-  get_weather: {
-    definition: {
-      type: "function",
-      function: {
-        name: "get_weather",
-        description: "Get the current weather for a city.",
-        parameters: {
-          type: "object",
-          properties: { city: { type: "string", description: "City name, e.g. 'Mumbai'" } },
-          required: ["city"],
-        },
-      },
-    },
-    run: async (args) => getWeather(String(args.city ?? "")),
-  },
-
-  // STAGE 3: retrieval exposed as a tool ("agentic RAG"). The model decides WHEN to
-  // look things up and chooses the query, so it can search more than once.
-  search_knowledge: {
-    definition: {
-      type: "function",
-      function: {
-        name: "search_knowledge",
-        description:
-          "Search the project's own documents (architecture, tools, retrieval design). " +
-          "Use for ANY question about how this app/project works. Returns the most relevant passages with their source files.",
-        parameters: {
-          type: "object",
-          properties: {
-            query: {
-              type: "string",
-              description: "Short keyword-style search query, e.g. 'how does tool calling work'",
-            },
-          },
-          required: ["query"],
-        },
-      },
-    },
-    run: async (args) => {
-      const hits = await search(String(args.query ?? ""), 3);
-      if (hits.length === 0) return "No relevant passages found in the knowledge base.";
-      return JSON.stringify(
-        hits.map((h) => ({ source: h.source, section: h.heading, passage: h.text })),
-      );
-    },
-  },
 };
 
 export const toolDefinitions = Object.values(tools).map((t) => t.definition);
 
 // Run a tool by name. Errors become TEXT returned to the model (not crashes),
-// so the model can read the problem and recover or explain it.
-export async function runTool(name: string, rawArgs: string): Promise<string> {
+// so the model can read the problem and recover (e.g. try another source).
+export async function runTool(name: string, rawArgs: string, ctx: ToolContext): Promise<string> {
   const tool = tools[name];
   if (!tool) return `Error: unknown tool "${name}"`;
   try {
     const args = rawArgs ? JSON.parse(rawArgs) : {};
-    const out = await tool.run(args);
-    return out.slice(0, 4000); // cap size: tool output goes back into the prompt (costs tokens)
+    const out = await tool.run(args, ctx);
+    return out.slice(0, 6000); // cap: tool output goes back into the prompt (costs tokens)
   } catch (err) {
     return `Error: ${err instanceof Error ? err.message : String(err)}`;
   }

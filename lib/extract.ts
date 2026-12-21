@@ -1,6 +1,4 @@
-// HTML -> clean text with "## heading" lines, so the chunker can split on structure.
-// Deliberately dependency-free. For messy real-world pages a library like
-// @mozilla/readability is a good upgrade; the interface (html in, text out) wouldn't change.
+ 
 
 const ENTITIES: Record<string, string> = {
   "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&apos;": "'",
@@ -35,7 +33,9 @@ export function extractText(html: string): { title: string; text: string } {
     .replace(/<li[^>]*>/gi, "\n- ")
     .replace(/<[^>]+>/g, "");
 
+  // footnote / edit-link markers like "[12]", "[edit]", "[citation needed]" are noise for retrieval
   t = decodeEntities(t)
+    .replace(/\[(?:\d{1,3}|edit|citation needed|note \d{1,2})\]/gi, "")
     .replace(/[ \t ]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
