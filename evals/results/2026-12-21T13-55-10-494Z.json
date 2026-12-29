@@ -1,0 +1,87 @@
+{
+  "at": "2026-12-21T13:55:10.495Z",
+  "modes": [
+    "hybrid",
+    "bm25"
+  ],
+  "summary": {
+    "hybrid": {
+      "n": 0,
+      "failed": 2,
+      "citationCoverage": null,
+      "validCitations": null,
+      "recall": null,
+      "pagesRead": null,
+      "secs": null,
+      "refusalRate": null
+    },
+    "bm25": {
+      "n": 1,
+      "failed": 0,
+      "citationCoverage": 1,
+      "validCitations": 1,
+      "recall": 0.5,
+      "pagesRead": 2,
+      "secs": 40.338,
+      "refusalRate": 0
+    }
+  },
+  "results": [
+    {
+      "id": "rrf-k",
+      "mode": "hybrid",
+      "failed": true,
+      "error": "The model provider's free-tier rate limit was hit. Wait a minute and try again.",
+      "ms": 17709,
+      "pagesRead": 3,
+      "citationCoverage": 0,
+      "validCitations": 0,
+      "markers": 0,
+      "recall": 0,
+      "refused": null,
+      "answer": ""
+    },
+    {
+      "id": "rrf-k",
+      "mode": "bm25",
+      "failed": false,
+      "error": null,
+      "ms": 40338,
+      "pagesRead": 2,
+      "citationCoverage": 1,
+      "validCitations": 1,
+      "markers": 4,
+      "recall": 0.5,
+      "refused": null,
+      "answer": "**Reciprocal Rank Fusion (RRF) scores a document *d* by summing the reciprocals of its ranks in each input list:**\n\n\\[\n\\text{score}(d)=\\sum_{i} \\frac{1}{k+\\text{rank}_{i}(d)}\n\\]\n\nwhere *rank*₍ᵢ₎(*d*) is the position of *d* in list *i* (starting at 1) and *k* is a smoothing constant [1][2].\n\n**Usual value of *k*** – The constant is typically set to 60; the original SIGIR 2009 study found k = 60 near‑optimal, and many implementations keep this as the default [1][2]."
+    },
+    {
+      "id": "not-in-sources",
+      "mode": "hybrid",
+      "failed": true,
+      "error": "The model provider's free-tier rate limit was hit. Wait a minute and try again.",
+      "ms": 38783,
+      "pagesRead": 1,
+      "citationCoverage": 0,
+      "validCitations": 0,
+      "markers": 0,
+      "recall": null,
+      "refused": false,
+      "answer": ""
+    },
+    {
+      "id": "not-in-sources",
+      "mode": "bm25",
+      "failed": false,
+      "error": null,
+      "ms": 57683,
+      "pagesRead": 1,
+      "citationCoverage": 0.3333333333333333,
+      "validCitations": 0.3333333333333333,
+      "markers": 3,
+      "recall": null,
+      "refused": false,
+      "answer": "I wasn’t able to locate any publicly available source that identifies an internal codename for an unreleased fourth‑generation widget from Acme Zorblax Corp. The web results that mention “Acme Zorblax” or “Zorblax” discuss unrelated topics—a team page for a synthetic “ZorblaxCorp” [8] and a desk‑gadget review that does not reference a fourth‑generation widget [5][6]—but none provide the requested codename. Consequently, the exact internal codename cannot be determined from the available web material."
+    }
+  ]
+}

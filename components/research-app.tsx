@@ -120,6 +120,8 @@ export default function ResearchApp({ model }: { model: string }) {
               ...m,
               tools: [...(m.tools ?? []), { name: event.name, args: event.args, result: event.result }],
             }));
+          } else if (event.type === "delta") {
+            updateLast((m) => ({ ...m, content: m.content + event.text }));
           } else if (event.type === "text") {
             updateLast((m) => ({ ...m, content: event.text }));
           } else if (event.type === "sources") {

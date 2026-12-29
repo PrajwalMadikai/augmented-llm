@@ -1,0 +1,52 @@
+{
+  "at": "2026-12-21T14:39:25.795Z",
+  "modes": [
+    "hybrid",
+    "bm25"
+  ],
+  "summary": null,
+  "results": [
+    {
+      "id": "ssrf",
+      "mode": "hybrid",
+      "failed": true,
+      "error": "The model provider's free-tier rate limit was hit. Wait a minute and try again.",
+      "ms": 25715,
+      "pagesRead": 0,
+      "citationCoverage": 0,
+      "validCitations": 0,
+      "markers": 0,
+      "recall": 0,
+      "refused": null,
+      "answer": ""
+    },
+    {
+      "id": "ssrf",
+      "mode": "bm25",
+      "failed": true,
+      "error": "The model provider's free-tier rate limit was hit. Wait a minute and try again.",
+      "ms": 25735,
+      "pagesRead": 0,
+      "citationCoverage": 0,
+      "validCitations": 0,
+      "markers": 0,
+      "recall": 0,
+      "refused": null,
+      "answer": ""
+    },
+    {
+      "id": "tokenization",
+      "mode": "hybrid",
+      "failed": true,
+      "error": "The model provider's free-tier rate limit was hit. Wait a minute and try again.",
+      "ms": 25503,
+      "pagesRead": 0,
+      "citationCoverage": 0,
+      "validCitations": 0,
+      "markers": 0,
+      "recall": 0,
+      "refused": null,
+      "answer": ""
+    }
+  ]
+}

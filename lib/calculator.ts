@@ -1,6 +1,4 @@
 // Safe arithmetic evaluator (no eval!).
-// ---------- calculator (no eval! eval on model output would be a security hole) ----------
-// Tiny recursive-descent parser: expr = term (('+'|'-') term)*, etc.
 export function calculate(expression: string): number {
   const src = expression.replace(/\s+/g, "");
   if (!/^[0-9+\-*/%^().]*$/.test(src) || src.length === 0 || src.length > 200) {

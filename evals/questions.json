@@ -1,0 +1,55 @@
+[
+  {
+    "id": "rrf-k",
+    "question": "In Reciprocal Rank Fusion, what is the formula for a document's score and what is the usual value of the constant k?",
+    "expectAny": [["60"], ["1/(k", "1 / (k", "k + rank", "k+rank", "{k+", "{k +"]]
+  },
+  {
+    "id": "bm25-params",
+    "question": "What do the k1 and b parameters control in the BM25 ranking function?",
+    "expectAny": [["saturation", "term frequency"], ["length", "normali"]]
+  },
+  {
+    "id": "rag-definition",
+    "question": "What is retrieval-augmented generation and what problem does it address in large language models?",
+    "expectAny": [["retriev"], ["hallucinat", "up-to-date", "external", "knowledge"]]
+  },
+  {
+    "id": "embeddings-sim",
+    "question": "How is cosine similarity used to compare text embeddings, and what does a value near 1 mean?",
+    "expectAny": [["cosine"], ["similar", "same direction", "angle"]]
+  },
+  {
+    "id": "tool-use-loop",
+    "question": "How does tool use (function calling) work with an LLM API? Describe the request/response loop.",
+    "expectAny": [["tool"], ["result", "response"]]
+  },
+  {
+    "id": "http-cache",
+    "question": "What does the HTTP Cache-Control max-age directive do?",
+    "expectAny": [["max-age"], ["second", "fresh", "stale"]]
+  },
+  {
+    "id": "ssrf",
+    "question": "What is server-side request forgery (SSRF) and how can applications defend against it?",
+    "expectAny": [["server"], ["allow", "validat", "internal", "metadata", "private"]]
+  },
+  {
+    "id": "tokenization",
+    "question": "What is byte-pair encoding and why do language models use it for tokenization?",
+    "expectAny": [["byte"], ["merge", "subword", "vocabulary", "frequent"]]
+  },
+  {
+    "id": "arithmetic",
+    "question": "Using real sources, find the population of Japan and calculate what 2.5% of it would be.",
+    "expectAny": [["million"], ["2.5%", "2.5 %", "2.5 percent"]],
+    "note": "forces the calculate tool"
+  },
+  {
+    "id": "not-in-sources",
+    "question": "What is the exact internal codename of the unreleased fourth-generation widget at Acme Zorblax Corp?",
+    "expectAny": [],
+    "expectRefusal": true,
+    "note": "unanswerable; the right behaviour is to say it couldn't find it, not invent an answer"
+  }
+]
